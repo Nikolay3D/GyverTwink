@@ -12,17 +12,51 @@ Android-приложением и использует API прошивки.
 Home Assistant работают как независимые клиенты: они не реализуют эффекты сами,
 а отправляют команды ядру и читают его состояние.
 
-```text
-Android app ─────┐
-Browser UI ──────┼── HTTP API / WebSocket ──┐
-                 │                         │
-Home Assistant ─┴── MQTT adapter ─────────┤
-                                           ▼
-                                  Control core + state
-                                     │          │
-                         Effect engine       NVS store
-                              │
-                         LED/RMT driver
+```mermaid
+flowchart LR
+  subgraph clients[Клиенты]
+    android[Android app<br/>камера и калибровка]
+    web[Веб-интерфейс]
+    ha[Home Assistant<br/>автоматизации]
+    mqttBroker[MQTT broker]
+    yandex[Yandex Smart Home]
+    alice[Алиса]
+    ha <--> mqttBroker
+    alice <--> yandex
+    yandex <--> ha
+  end
+
+  subgraph esp[ESP32 · нативный ESP-IDF]
+    subgraph adapters[Сетевые адаптеры и сервисы]
+      api[HTTP API<br/>+ WebSocket]
+      mqttAdapter[MQTT<br/>+ Discovery]
+      udp[UDP<br/>переходная совместимость]
+      provisioning[Wi-Fi AP/STA<br/>BLE setup · mDNS]
+      ota[OTA service]
+    end
+
+    core[Control core<br/>состояние · команды · настройки]
+    effects[Effect engine<br/>реестр · тайминг · кадры]
+    nvs[(NVS<br/>настройки и карта ленты)]
+    rmt[LED driver<br/>RMT]
+    strip[Адресная лента]
+    button[Физическая кнопка]
+    otaSlots[(OTA partitions)]
+
+    api <--> core
+    mqttAdapter <--> core
+    udp <--> core
+    core <--> nvs
+    core --> effects --> rmt --> strip
+    button --> core
+    api --> ota --> otaSlots
+  end
+
+  android <-->|HTTP API / WebSocket| api
+  web <-->|HTTP API / WebSocket| api
+  ha <--> mqttAdapter
+  provisioning <-->|Wi-Fi / BLE setup| android
+  android -->|координаты авто-поиска<br/>и ручных касаний| api
 ```
 
 ## Модули прошивки
