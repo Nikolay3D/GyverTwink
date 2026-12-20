@@ -1,12 +1,11 @@
-#include <math.h>
 #include <inttypes.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
+#include "control_core.h"
 #include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
@@ -29,11 +28,7 @@
 
 #define LED_PIN             GPIO_NUM_19
 #define BUTTON_PIN          GPIO_NUM_21
-#define LED_LIMIT           500
-#define LED_DEFAULT_COUNT   50
 #define UDP_PORT            8888
-#define EFFECT_COUNT        22
-#define PALETTE_COUNT       11
 #define AP_SSID             "GyverTwink"
 #define AP_PASSWORD         "12345678"
 #define MAX_PACKET_SIZE     64
@@ -42,59 +37,12 @@
 
 static const char *TAG = "GyverTwink";
 
-typedef struct {
-    uint8_t r, g, b;
-} rgb_t;
-
-typedef struct {
-    uint8_t favorite;
-    uint8_t scale;
-    uint8_t speed;
-} effect_cfg_t;
-
-typedef struct {
-    uint16_t led_count;
-    uint8_t power;
-    uint8_t brightness;
-    uint8_t auto_change;
-    uint8_t random_change;
-    uint8_t period_minutes;
-    uint8_t timer_enabled;
-    uint8_t timer_minutes;
-} settings_t;
-
-static settings_t settings = {
-    .led_count = LED_DEFAULT_COUNT,
-    .power = 1,
-    .brightness = 100,
-    .auto_change = 0,
-    .random_change = 0,
-    .period_minutes = 1,
-    .timer_enabled = 0,
-    .timer_minutes = 60,
-};
-
-static rgb_t leds[LED_LIMIT];
-static uint8_t tx_bytes[LED_LIMIT * 3];
-static uint8_t xy[LED_LIMIT][2];
-static effect_cfg_t effect_cfg[EFFECT_COUNT];
-static uint8_t current_effect = 0;
-static uint8_t forced_effect = 0;
-static bool force_active = false;
-static bool calibration_active = false;
-static uint64_t force_until_us = 0;
-static uint64_t next_effect_us = 0;
-static uint64_t timer_until_us = 0;
-static uint8_t phase = 0;
-static uint8_t previous_effect = 255;
-static uint8_t fade_frames = 0;
-static uint8_t min_x = 0, max_x = 255, min_y = 0, max_y = 255;
-static uint8_t map_w = 255, map_h = 255;
-
+static uint8_t tx_bytes[CONTROL_LED_LIMIT * 3];
+static control_rgb_t driver_frame[CONTROL_LED_LIMIT];
 static rmt_channel_handle_t led_channel;
 static rmt_encoder_handle_t led_encoder;
 static esp_netif_t *ap_netif;
-static SemaphoreHandle_t state_mutex;
+static SemaphoreHandle_t led_io_mutex;
 static nvs_handle_t nvs_storage;
 static httpd_handle_t http_server;
 static char home_ssid[HOME_SSID_MAX + 1];
@@ -102,69 +50,13 @@ static char home_password[HOME_PASSWORD_MAX + 1];
 static volatile bool home_wifi_connected;
 static volatile bool station_configured;
 
-static const rgb_t palette_stops[PALETTE_COUNT][5] = {
-    {{255, 0, 0}, {255, 255, 0}, {0, 255, 0}, {0, 0, 255}, {255, 0, 255}},
-    {{255, 0, 0}, {255, 128, 0}, {255, 255, 0}, {0, 255, 80}, {0, 64, 255}},
-    {{0, 0, 0}, {100, 0, 0}, {255, 35, 0}, {255, 160, 0}, {255, 255, 80}},
-    {{0, 0, 80}, {110, 0, 110}, {255, 20, 70}, {255, 120, 0}, {255, 230, 100}},
-    {{0, 0, 120}, {0, 90, 255}, {140, 0, 180}, {255, 20, 30}, {255, 120, 0}},
-    {{70, 0, 25}, {180, 15, 15}, {255, 85, 15}, {255, 190, 60}, {255, 245, 180}},
-    {{0, 20, 100}, {0, 120, 210}, {30, 210, 230}, {150, 235, 255}, {245, 255, 255}},
-    {{25, 0, 70}, {100, 0, 150}, {230, 0, 90}, {255, 90, 10}, {255, 245, 20}},
-    {{40, 0, 55}, {150, 0, 100}, {255, 20, 160}, {255, 130, 210}, {255, 230, 245}},
-    {{0, 20, 55}, {0, 220, 220}, {25, 30, 150}, {180, 0, 220}, {255, 30, 150}},
-    {{80, 0, 0}, {255, 0, 0}, {255, 90, 90}, {255, 255, 255}, {255, 0, 0}},
-};
-
-static rgb_t mix(rgb_t a, rgb_t b, uint8_t amount) {
-    rgb_t out = {
-        .r = (uint8_t)(((uint16_t)a.r * (255 - amount) + (uint16_t)b.r * amount) / 255),
-        .g = (uint8_t)(((uint16_t)a.g * (255 - amount) + (uint16_t)b.g * amount) / 255),
-        .b = (uint8_t)(((uint16_t)a.b * (255 - amount) + (uint16_t)b.b * amount) / 255),
-    };
-    return out;
-}
-
-static rgb_t palette_color(uint8_t palette, uint8_t index) {
-    if (palette == 0) {
-        const uint8_t region = index / 43;
-        const uint8_t offset = (index - region * 43) * 6;
-        switch (region) {
-            case 0: return (rgb_t){255, offset, 0};
-            case 1: return (rgb_t){(uint8_t)(255 - offset), 255, 0};
-            case 2: return (rgb_t){0, 255, offset};
-            case 3: return (rgb_t){0, (uint8_t)(255 - offset), 255};
-            case 4: return (rgb_t){offset, 0, 255};
-            default: return (rgb_t){255, 0, (uint8_t)(255 - offset)};
-        }
-    }
-    if (palette == 1) {
-        uint8_t band = index & 0x30;
-        return palette_color(0, band == 0 ? 0 : (uint8_t)(band + 15));
-    }
-    const uint16_t scaled = (uint16_t)index * 4;
-    const uint8_t stop = scaled >> 8;
-    const uint8_t amount = scaled & 0xff;
-    return mix(palette_stops[palette % PALETTE_COUNT][stop],
-               palette_stops[palette % PALETTE_COUNT][stop + 1], amount);
-}
-
-static uint8_t noise_index(uint8_t x, uint8_t y, uint8_t t) {
-    const float a = sinf((x + t) * 0.045f);
-    const float b = sinf((y - t * 2) * 0.055f);
-    const float c = sinf((x + y + t * 3) * 0.021f);
-    float value = (a + b + c + 3.0f) * (255.0f / 6.0f);
-    if (value < 0) value = 0;
-    if (value > 255) value = 255;
-    return (uint8_t)value;
-}
-
-static void led_show(uint8_t brightness) {
-    const uint16_t count = settings.led_count;
+static void led_show_frame(const control_rgb_t *frame, uint16_t count, uint8_t brightness) {
+    if (frame == NULL) return;
+    if (count > CONTROL_LED_LIMIT) count = CONTROL_LED_LIMIT;
     for (uint16_t i = 0; i < count; ++i) {
-        tx_bytes[i * 3] = (uint8_t)((uint16_t)leds[i].g * brightness / 255);
-        tx_bytes[i * 3 + 1] = (uint8_t)((uint16_t)leds[i].r * brightness / 255);
-        tx_bytes[i * 3 + 2] = (uint8_t)((uint16_t)leds[i].b * brightness / 255);
+        tx_bytes[i * 3] = (uint8_t)((uint16_t)frame[i].g * brightness / 255);
+        tx_bytes[i * 3 + 1] = (uint8_t)((uint16_t)frame[i].r * brightness / 255);
+        tx_bytes[i * 3 + 2] = (uint8_t)((uint16_t)frame[i].b * brightness / 255);
     }
     const rmt_transmit_config_t tx_config = {.loop_count = 0};
     ESP_ERROR_CHECK(rmt_transmit(led_channel, led_encoder, tx_bytes, count * 3, &tx_config));
@@ -172,9 +64,19 @@ static void led_show(uint8_t brightness) {
     vTaskDelay(pdMS_TO_TICKS(1)); // WS2812 reset/latch interval
 }
 
+static void led_present(bool override_brightness, uint8_t brightness_override) {
+    xSemaphoreTake(led_io_mutex, portMAX_DELAY);
+    uint16_t count = 0;
+    uint8_t brightness = 0;
+    if (control_core_copy_frame(driver_frame, CONTROL_LED_LIMIT, &count, &brightness)) {
+        led_show_frame(driver_frame, count, override_brightness ? brightness_override : brightness);
+    }
+    xSemaphoreGive(led_io_mutex);
+}
+
 static void led_clear(void) {
-    memset(leds, 0, sizeof(leds));
-    led_show(255);
+    control_core_clear_frame();
+    led_present(true, 255);
 }
 
 static void led_init(void) {
@@ -196,11 +98,8 @@ static void led_init(void) {
     ESP_ERROR_CHECK(rmt_new_bytes_encoder(&encoder_config, &led_encoder));
     ESP_ERROR_CHECK(rmt_enable(led_channel));
 
-    memset(leds, 0, sizeof(leds));
-    if (settings.led_count > 0) leds[0] = (rgb_t){255, 0, 0};
-    if (settings.led_count > 1) leds[1] = (rgb_t){0, 255, 0};
-    if (settings.led_count > 2) leds[2] = (rgb_t){0, 0, 255};
-    led_show(50);
+    control_core_set_startup_test_frame();
+    led_present(true, 50);
     vTaskDelay(pdMS_TO_TICKS(400));
     led_clear();
 }
@@ -221,96 +120,7 @@ static void nvs_load(void) {
         home_password[0] = '\0';
     station_configured = home_ssid[0] != '\0';
 
-    uint16_t count = LED_DEFAULT_COUNT;
-    uint8_t byte_value;
-    if (nvs_get_u16(nvs_storage, "led_count", &count) == ESP_OK && count > 0 && count <= LED_LIMIT)
-        settings.led_count = count;
-#define LOAD_U8(key, field) do { if (nvs_get_u8(nvs_storage, key, &byte_value) == ESP_OK) settings.field = byte_value; } while (0)
-    LOAD_U8("power", power);
-    LOAD_U8("brightness", brightness);
-    LOAD_U8("auto", auto_change);
-    LOAD_U8("random", random_change);
-    LOAD_U8("period", period_minutes);
-    LOAD_U8("timer_on", timer_enabled);
-    LOAD_U8("timer_min", timer_minutes);
-#undef LOAD_U8
-
-    size_t size = sizeof(effect_cfg);
-    if (nvs_get_blob(nvs_storage, "effects", effect_cfg, &size) != ESP_OK || size != sizeof(effect_cfg)) {
-        for (int i = 0; i < EFFECT_COUNT; ++i)
-            effect_cfg[i] = (effect_cfg_t){.favorite = 1, .scale = 50, .speed = 150};
-    }
-    size = sizeof(xy);
-    if (nvs_get_blob(nvs_storage, "xy", xy, &size) != ESP_OK || size != sizeof(xy)) {
-        for (uint16_t i = 0; i < LED_LIMIT; ++i) {
-            xy[i][0] = (uint8_t)((uint32_t)i * 255 / (LED_LIMIT - 1));
-            xy[i][1] = 128;
-        }
-    }
-}
-
-static void nvs_save(void) {
-    nvs_set_u16(nvs_storage, "led_count", settings.led_count);
-    nvs_set_u8(nvs_storage, "power", settings.power);
-    nvs_set_u8(nvs_storage, "brightness", settings.brightness);
-    nvs_set_u8(nvs_storage, "auto", settings.auto_change);
-    nvs_set_u8(nvs_storage, "random", settings.random_change);
-    nvs_set_u8(nvs_storage, "period", settings.period_minutes);
-    nvs_set_u8(nvs_storage, "timer_on", settings.timer_enabled);
-    nvs_set_u8(nvs_storage, "timer_min", settings.timer_minutes);
-    nvs_set_blob(nvs_storage, "effects", effect_cfg, sizeof(effect_cfg));
-    nvs_set_blob(nvs_storage, "xy", xy, sizeof(xy));
-    ESP_ERROR_CHECK(nvs_commit(nvs_storage));
-}
-
-static void choose_next_effect(void) {
-    for (int tries = 0; tries < EFFECT_COUNT; ++tries) {
-        if (settings.random_change) current_effect = (uint8_t)(esp_random() % EFFECT_COUNT);
-        else current_effect = (uint8_t)((current_effect + 1) % EFFECT_COUNT);
-        if (effect_cfg[current_effect].favorite) break;
-    }
-    if (settings.auto_change)
-        next_effect_us = esp_timer_get_time() + (uint64_t)settings.period_minutes * 60 * 1000000;
-}
-
-static void render_frame(void) {
-    const uint64_t now = esp_timer_get_time();
-    if (force_active && now >= force_until_us) {
-        force_active = false;
-        choose_next_effect();
-    }
-    if (settings.auto_change && now >= next_effect_us) choose_next_effect();
-    if (settings.timer_enabled && now >= timer_until_us) {
-        settings.timer_enabled = 0;
-        settings.power = 0;
-        nvs_save();
-    }
-
-    if (!settings.power || calibration_active) return;
-    const uint8_t active = force_active ? forced_effect : current_effect;
-    const uint8_t palette = active % PALETTE_COUNT;
-    const uint8_t scale = effect_cfg[active].scale;
-    const uint8_t speed = effect_cfg[active].speed;
-    if (previous_effect != active) {
-        previous_effect = active;
-        fade_frames = 25;
-    }
-
-    for (uint16_t i = 0; i < settings.led_count; ++i) {
-        uint8_t index;
-        if (active < PALETTE_COUNT) {
-            index = (uint8_t)(phase + ((uint16_t)xy[i][0] * scale / 100) +
-                              ((uint16_t)xy[i][1] * scale / 180));
-        } else {
-            index = noise_index((uint8_t)(xy[i][0] * scale / 10),
-                                (uint8_t)(xy[i][1] * scale / 10), phase);
-        }
-        rgb_t next = palette_color(palette, index);
-        leds[i] = fade_frames ? mix(leds[i], next, 40) : next;
-    }
-    if (fade_frames) --fade_frames;
-    phase = (uint8_t)(phase + ((int)speed - 128) / 10);
-    led_show(settings.brightness);
+    ESP_ERROR_CHECK(control_core_init(nvs_storage));
 }
 
 static void send_reply(int sock, const struct sockaddr_in *peer, const uint8_t *payload, size_t size) {
@@ -342,103 +152,78 @@ static void handle_packet(int sock, const struct sockaddr_in *peer, const uint8_
         return;
     }
     if (command == 1) {
+        const control_state_t state = control_core_get_state();
         reply[0] = 1;
-        reply[1] = settings.led_count / 100;
-        reply[2] = settings.led_count % 100;
-        reply[3] = settings.power;
-        reply[4] = settings.brightness;
-        reply[5] = settings.auto_change;
-        reply[6] = settings.random_change;
-        reply[7] = settings.period_minutes;
-        reply[8] = settings.timer_enabled;
-        reply[9] = settings.timer_minutes;
+        reply[1] = state.led_count / 100;
+        reply[2] = state.led_count % 100;
+        reply[3] = state.power;
+        reply[4] = state.brightness;
+        reply[5] = state.auto_change;
+        reply[6] = state.random_change;
+        reply[7] = state.period_minutes;
+        reply[8] = state.timer_enabled;
+        reply[9] = state.timer_minutes;
         send_reply(sock, peer, reply, 10);
         return;
     }
 
     if (command == 2 && length >= 4) {
-        force_active = false;
+        control_core_cancel_effect_preview();
         switch (packet[3]) {
             case 0:
                 if (length >= 6) {
-                    uint16_t count = packet[4] * 100 + packet[5];
-                    if (count > 0 && count <= LED_LIMIT) settings.led_count = count;
+                    const uint16_t count = packet[4] * 100 + packet[5];
+                    if (count > 0 && count <= CONTROL_LED_LIMIT) control_core_set_led_count(count);
                 }
                 break;
-            case 1: if (length >= 5) settings.power = packet[4] != 0; break;
-            case 2: if (length >= 5) settings.brightness = packet[4]; break;
+            case 1:
+                if (length >= 5) control_core_set_power(packet[4] != 0);
+                break;
+            case 2:
+                if (length >= 5) control_core_set_brightness(packet[4]);
+                break;
             case 3:
-                if (length >= 5) {
-                    settings.auto_change = packet[4] != 0;
-                    if (settings.auto_change) next_effect_us = esp_timer_get_time() + (uint64_t)settings.period_minutes * 60000000;
-                }
+                if (length >= 5) control_core_set_auto_change(packet[4] != 0);
                 break;
-            case 4: if (length >= 5) settings.random_change = packet[4] != 0; break;
+            case 4:
+                if (length >= 5) control_core_set_random_change(packet[4] != 0);
+                break;
             case 5:
-                if (length >= 5) {
-                    settings.period_minutes = packet[4] ? packet[4] : 1;
-                    if (settings.auto_change) next_effect_us = esp_timer_get_time() + (uint64_t)settings.period_minutes * 60000000;
-                }
+                if (length >= 5) control_core_set_period_minutes(packet[4]);
                 break;
             case 6:
-                choose_next_effect();
-                nvs_save();
+                control_core_choose_next_effect();
+                control_core_save();
                 return;
             case 7:
-                if (length >= 5) {
-                    settings.timer_enabled = packet[4] != 0;
-                    timer_until_us = esp_timer_get_time() + (uint64_t)settings.timer_minutes * 60000000;
-                }
+                if (length >= 5) control_core_set_timer_enabled(packet[4] != 0);
                 break;
             case 8:
-                if (length >= 5) {
-                    settings.timer_minutes = packet[4] ? packet[4] : 1;
-                    if (settings.timer_enabled) timer_until_us = esp_timer_get_time() + (uint64_t)settings.timer_minutes * 60000000;
-                }
+                if (length >= 5) control_core_set_timer_minutes(packet[4]);
                 break;
-            default: return;
+            default:
+                return;
         }
-        nvs_save();
-        if (!settings.power) led_clear();
+        control_core_save();
+        if (!control_core_get_state().power) led_clear();
         return;
     }
 
     if (command == 3 && length >= 4) {
         switch (packet[3]) {
             case 0:
-                calibration_active = true;
-                memset(leds, 0, sizeof(leds));
-                led_show(255);
+                control_core_begin_calibration();
+                led_present(true, 255);
                 break;
             case 1:
                 if (length >= 8) {
-                    uint16_t index = packet[4] * 100 + packet[5];
-                    if (index < settings.led_count) {
-                        if (index > 0) {
-                            xy[index - 1][0] = packet[6];
-                            xy[index - 1][1] = packet[7];
-                        }
-                        memset(leds, 0, sizeof(leds));
-                        leds[index] = (rgb_t){255, 255, 255};
-                        led_show(200);
-                    }
+                    const uint16_t index = packet[4] * 100 + packet[5];
+                    if (control_core_calibration_show_led(index, packet[6], packet[7]))
+                        led_present(true, 200);
                 }
                 break;
             case 2:
-                calibration_active = false;
-                min_x = min_y = 255;
-                max_x = max_y = 0;
-                for (uint16_t i = 0; i < settings.led_count; ++i) {
-                    if (xy[i][0] < min_x) min_x = xy[i][0];
-                    if (xy[i][0] > max_x) max_x = xy[i][0];
-                    if (xy[i][1] < min_y) min_y = xy[i][1];
-                    if (xy[i][1] > max_y) max_y = xy[i][1];
-                }
-                map_w = max_x - min_x;
-                map_h = max_y - min_y;
-                (void)map_w;
-                (void)map_h;
-                nvs_save();
+                control_core_finish_calibration();
                 led_clear();
                 break;
         }
@@ -446,23 +231,29 @@ static void handle_packet(int sock, const struct sockaddr_in *peer, const uint8_
     }
 
     if (command == 4 && length >= 4) {
-        force_active = true;
-        force_until_us = esp_timer_get_time() + 30000000;
         if (packet[3] == 0 && length >= 5) {
-            forced_effect = packet[4] % EFFECT_COUNT;
-            reply[0] = 4;
-            reply[1] = effect_cfg[forced_effect].favorite;
-            reply[2] = effect_cfg[forced_effect].scale;
-            reply[3] = effect_cfg[forced_effect].speed;
-            send_reply(sock, peer, reply, 4);
+            const uint8_t effect = packet[4] % CONTROL_EFFECT_COUNT;
+            control_core_preview_effect(effect);
+            uint8_t selected_effect;
+            control_effect_config_t config;
+            if (control_core_get_selected_effect(&selected_effect, &config)) {
+                (void)selected_effect;
+                reply[0] = 4;
+                reply[1] = config.favorite;
+                reply[2] = config.scale;
+                reply[3] = config.speed;
+                send_reply(sock, peer, reply, 4);
+            }
         } else if (length >= 5) {
+            control_effect_field_t field;
             switch (packet[3]) {
-                case 1: effect_cfg[forced_effect].favorite = packet[4] != 0; break;
-                case 2: effect_cfg[forced_effect].scale = packet[4]; break;
-                case 3: effect_cfg[forced_effect].speed = packet[4]; break;
+                case 1: field = CONTROL_EFFECT_FAVORITE; break;
+                case 2: field = CONTROL_EFFECT_SCALE; break;
+                case 3: field = CONTROL_EFFECT_SPEED; break;
                 default: return;
             }
-            nvs_save();
+            control_core_set_selected_effect_field(field, packet[4]);
+            control_core_save();
         }
     }
 }
@@ -502,9 +293,7 @@ static void udp_task(void *arg) {
         const int64_t now = esp_timer_get_time();
         if (now - last_packet_us < 50000) continue;
         last_packet_us = now;
-        xSemaphoreTake(state_mutex, portMAX_DELAY);
         handle_packet(sock, &peer, packet, length);
-        xSemaphoreGive(state_mutex);
     }
 }
 
@@ -744,9 +533,7 @@ static void animation_task(void *arg) {
     (void)arg;
     TickType_t last_wake = xTaskGetTickCount();
     while (true) {
-        xSemaphoreTake(state_mutex, portMAX_DELAY);
-        render_frame();
-        xSemaphoreGive(state_mutex);
+        if (control_core_render_frame()) led_present(false, 0);
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(30));
     }
 }
@@ -794,18 +581,12 @@ static void button_task(void *arg) {
                 hold_active = false;
                 brightness_changed = false;
             } else if (hold_active) {
-                if (brightness_changed) {
-                    xSemaphoreTake(state_mutex, portMAX_DELAY);
-                    nvs_save();
-                    xSemaphoreGive(state_mutex);
-                }
+                if (brightness_changed) control_core_save();
                 brightness_direction = -brightness_direction;
             } else if (click_pending && now <= click_deadline) {
                 click_pending = false;
-                xSemaphoreTake(state_mutex, portMAX_DELAY);
-                choose_next_effect();
-                nvs_save();
-                xSemaphoreGive(state_mutex);
+                control_core_choose_next_effect();
+                control_core_save();
                 ESP_LOGI(TAG, "Button: next effect");
             } else {
                 click_pending = true;
@@ -815,12 +596,9 @@ static void button_task(void *arg) {
 
         if (click_pending && stable_level != 0 && now >= click_deadline) {
             click_pending = false;
-            xSemaphoreTake(state_mutex, portMAX_DELAY);
-            settings.power = !settings.power;
-            const bool power = settings.power;
-            if (!settings.power) led_clear();
-            nvs_save();
-            xSemaphoreGive(state_mutex);
+            const bool power = control_core_toggle_power();
+            if (!power) led_clear();
+            control_core_save();
             ESP_LOGI(TAG, "Button: power %s", power ? "on" : "off");
         }
 
@@ -830,14 +608,7 @@ static void button_task(void *arg) {
         }
 
         if (stable_level == 0 && hold_active && now >= next_brightness_at) {
-            xSemaphoreTake(state_mutex, portMAX_DELAY);
-            if (settings.power) {
-                const int brightness = settings.brightness + brightness_direction * 30;
-                const uint8_t adjusted = (uint8_t)(brightness < 0 ? 0 : brightness > 255 ? 255 : brightness);
-                brightness_changed |= adjusted != settings.brightness;
-                settings.brightness = adjusted;
-            }
-            xSemaphoreGive(state_mutex);
+            brightness_changed |= control_core_adjust_brightness(brightness_direction * 30);
             next_brightness_at = now + repeat_ticks;
         }
 
@@ -846,16 +617,13 @@ static void button_task(void *arg) {
 }
 
 void app_main(void) {
-    state_mutex = xSemaphoreCreateMutex();
-    ESP_ERROR_CHECK(state_mutex ? ESP_OK : ESP_ERR_NO_MEM);
+    led_io_mutex = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(led_io_mutex ? ESP_OK : ESP_ERR_NO_MEM);
     nvs_load();
     led_init();
     wifi_ap_start();
     ota_server_start();
-    current_effect = 0;
-    choose_next_effect();
-    if (settings.timer_enabled)
-        timer_until_us = esp_timer_get_time() + (uint64_t)settings.timer_minutes * 60000000;
+    control_core_start_runtime();
     xTaskCreate(udp_task, "gyvertwink_udp", 4096, NULL, 5, NULL);
     xTaskCreate(animation_task, "gyvertwink_led", 4096, NULL, 4, NULL);
     xTaskCreate(button_task, "gyvertwink_button", 3072, NULL, 4, NULL);
