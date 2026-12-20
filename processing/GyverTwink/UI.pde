@@ -73,6 +73,9 @@ void cfgTab() {
     Label("Turn off in [1-240m]:", 15);
     Divider(width-offs*2);
     Label("Switch effect:", 15);
+    Label("Home Wi-Fi:", 15);
+    Label("Firmware:", 15);
+    Label("Status:", 15);
     Label("Auto:", 15);
     Label("Random:", 15);
     Label("Period [1-10m]:", 15);
@@ -99,6 +102,11 @@ void cfgTab() {
     if (offS.show(0, 250, WW, uiStep(), W)) sendData(new int[] {2, 8, int(offS.value)});
     uiStep();
     if (Button("Next effect", WW, uiStep(), W)) sendData(new int[] {2, 6});
+    if (Button(wifiSetupBusy ? "Connecting to Wi-Fi..." : "Set up home Wi-Fi", WW, uiStep(), W) && !wifiSetupBusy)
+      showWifiSetupDialog();
+    if (Button(otaBusy ? "Uploading " + otaPercent + "%" : "Update firmware", WW, uiStep(), W) && !otaBusy)
+      selectFirmwareFile();
+    Label(otaStatus, 12, WW, uiStep());
     if (auto.show(WW, uiStep())) sendData(new int[] {2, 3, int(auto.value)});
     if (rnd.show(WW, uiStep())) sendData(new int[] {2, 4, int(rnd.value)});
     if (prd.show(1, 10, WW, uiStep(), W)) sendData(new int[] {2, 5, int(prd.value)});
@@ -114,8 +122,9 @@ void cfgTab() {
     saveStrings("subnet.txt", file);
   }
   if (dropIP.show(ips.array(), WW, uiStep(), W-s_height)) {
-    curIP = ips.get(dropIP.getSelected());
-    requestCfg();
+    curDeviceId = ips.get(dropIP.getSelected());
+    curIP = deviceIps.get(curDeviceId);
+    if (curIP != null) requestCfg();
   }
   if (IconButton("sync", WW + W-s_height, uiPrevStep())) startSearch();
 }
@@ -151,9 +160,6 @@ void effTab() {
 
 void calibTab() { 
   if (found) {
-    // Камера не стартовала в PC режиме
-    if (!androidMode && Wcam == null) return;
-
     if (camReady) {
       camReady = false;
       readCam();

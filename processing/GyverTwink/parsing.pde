@@ -1,7 +1,8 @@
-void receive(byte[] ubuf) {
+void receive(byte[] ubuf, String sourceIp) {
+  if (ubuf == null || ubuf.length < 3) return;
   if (ubuf[0] != 'G' || ubuf[1] != 'T') return;
   int[] data = new int[10];
-  for (int i = 0; i < ubuf.length - 2; i++) {
+  for (int i = 0; i < min(ubuf.length - 2, data.length); i++) {
     data[i] = int(ubuf[i+2]);
     //println(data[i]);
   }
@@ -10,8 +11,24 @@ void receive(byte[] ubuf) {
 
   switch (data[0]) {
   case 0: // Поиск
-    String ip = brIP.substring(0, brIP.lastIndexOf('.')+1) + str(data[1]);
-    if (!ips.hasValue(ip)) ips.append(ip);
+    String deviceId;
+    if (ubuf.length >= 10) {
+      String mac = "";
+      for (int i = 4; i < 10; i++) {
+        String octet = Integer.toHexString(ubuf[i] & 0xFF).toUpperCase();
+        if (octet.length() < 2) octet = "0" + octet;
+        if (i > 4) mac += ":";
+        mac += octet;
+      }
+      deviceId = "GyverTwink " + mac;
+    } else {
+      deviceId = "GyverTwink " + (sourceIp == null ? "" : sourceIp);
+    }
+    if (sourceIp == null || sourceIp.length() == 0) {
+      sourceIp = brIP.substring(0, brIP.lastIndexOf('.')+1) + str(data[1]);
+    }
+    if (!ips.hasValue(deviceId)) ips.append(deviceId);
+    deviceIps.put(deviceId, sourceIp);
     break;
 
   case 1: // Настройки 

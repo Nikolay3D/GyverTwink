@@ -14,6 +14,7 @@ void startSearch() {
 
   // выводим однократно
   ips.clear();
+  deviceIps.clear();
   ips.append("searching...");
   dropIP.selected = 0;
   ui();
@@ -38,8 +39,6 @@ void sendData(int[] data) {
 
 void sendData(byte[] data) {  
   if (curIP.charAt(0) != 'n') {
-    udp.send(data, curIP, port);
-    delay(15);
-    udp.send(data, curIP, port);
+    sendUdpPacket(data, curIP, port);
   }
 }

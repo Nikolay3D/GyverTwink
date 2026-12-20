@@ -23,12 +23,8 @@
 // - READ_EXTERNAL_STORAGE
 
 // ============== НАСТРОЙКИ ===============
-// true - Android режим, false - PC режим
-private static final boolean androidMode = false;
-
-// для PC режима раскомментируй две строки ниже. Для Android - закомментируй
-void openKeyboard() {}
-void closeKeyboard() {}
+// Этот вариант приложения собирается для Android.
+private static final boolean androidMode = true;
 
 // чтобы сбилдить под Android - нужно установить Android mode
 // встроенный билдер собирает под SDK версии 29
@@ -39,13 +35,18 @@ float androidScale/* = 2.8*/;
 float pcScale = 1.3;
 
 // ============== LIBRARIES ===============
-import processing.video.*;
-import hypermedia.net.*;
 import ketai.camera.*;
 import ketai.net.*;
+import android.app.AlertDialog;
+import android.app.Activity;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import java.util.HashMap;
 KetaiCamera Acam;
-Capture Wcam;
-UDP udp;
 
 // ============== VARIABLES ================
 int X = 60;     // размер сетки по X (задан вручную)
@@ -56,12 +57,13 @@ int[][] brMap;  // карта яркости
 PImage frame, ring;
 boolean camReady = false;
 boolean camStart = false;
-String brIP, curIP;
+String brIP, curIP, curDeviceId;
 int port = 8888;
 boolean searchF, found = false;
 byte parseMode = 0;
 int actionTmr;
 StringList ips = new StringList();
+HashMap<String, String> deviceIps = new HashMap<String, String>();
 
 boolean calibF = false;
 int calibCount = 0;
@@ -94,8 +96,7 @@ void setup() {
   if (androidMode) uiSetScale(androidScale);
   else uiSetScale(pcScale);
 
-  udp = new UDP(this);
-  udp.listen(true);
+  startUdpTransport();
   startSearch();
 }
 

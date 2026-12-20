@@ -17,5 +17,29 @@
 - **processing** - исходник приложения
 - **schemes** - схемы
 
+## Нативная прошивка ESP-IDF
+
+Для классической ESP32 без Arduino framework подготовлен отдельный проект
+`firmware/esp32_idf`. Он использует ESP-IDF, RMT для адресной ленты на GPIO19,
+точку доступа `GyverTwink`, настройку домашнего Wi-Fi из приложения и UDP-протокол
+приложения на порту 8888.
+Инструкции по сборке и загрузке находятся в `firmware/esp32_idf/README.md`.
+
+## Обновление ESP32 по Wi-Fi
+
+Первую версию прошивки с OTA нужно один раз загрузить в ESP32 по USB. После этого
+установить [сборку приложения с OTA](artifacts/GyverTwink-OTA-debug.apk), подключить
+телефон к точке доступа `GyverTwink`, открыть в приложении настройки и нажать
+**Update firmware**. В файловом окне выбрать `firmware/esp32_idf/build/gyvertwink_native.bin`.
+Светодиоды и кнопка при обновлении не требуют переподключения.
+
+OTA-сборка приложения ставится рядом с версией из Google Play под отдельным именем
+«GyverTwink OTA».
+
+## Реестр разработки
+
+Текущий статус функций, неподтверждённые изменения и планы записаны в
+[FEATURE_STATUS.md](FEATURE_STATUS.md).
+
 ## Приложение
 - **Android** - [Google Play](https://play.google.com/store/apps/details?id=ru.alexgyver.GyverTwink), [.apk](https://github.com/AlexGyver/GyverTwink/raw/main/Android/gyvertwink.apk)
