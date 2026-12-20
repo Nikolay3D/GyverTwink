@@ -533,7 +533,7 @@ static void animation_task(void *arg) {
     (void)arg;
     TickType_t last_wake = xTaskGetTickCount();
     while (true) {
-        if (control_core_render_frame()) led_present(false, 0);
+        if (control_core_update_frame()) led_present(false, 0);
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(30));
     }
 }

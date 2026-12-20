@@ -1,6 +1,5 @@
 #include "control_core.h"
 
-#include <math.h>
 #include <string.h>
 
 #include "esp_random.h"
@@ -9,7 +8,6 @@
 #include "freertos/semphr.h"
 
 #define LED_DEFAULT_COUNT 50
-#define PALETTE_COUNT 11
 #define EFFECT_COUNT CONTROL_EFFECT_COUNT
 
 typedef struct {
@@ -44,27 +42,10 @@ static bool calibration_active;
 static uint64_t force_until_us;
 static uint64_t next_effect_us;
 static uint64_t timer_until_us;
-static uint8_t phase;
-static uint8_t previous_effect = 255;
-static uint8_t fade_frames;
 static uint8_t min_x, max_x = 255, min_y, max_y = 255;
 static uint8_t map_w = 255, map_h = 255;
 static nvs_handle_t nvs_storage;
 static SemaphoreHandle_t core_mutex;
-
-static const control_rgb_t palette_stops[PALETTE_COUNT][5] = {
-    {{255, 0, 0}, {255, 255, 0}, {0, 255, 0}, {0, 0, 255}, {255, 0, 255}},
-    {{255, 0, 0}, {255, 128, 0}, {255, 255, 0}, {0, 255, 80}, {0, 64, 255}},
-    {{0, 0, 0}, {100, 0, 0}, {255, 35, 0}, {255, 160, 0}, {255, 255, 80}},
-    {{0, 0, 80}, {110, 0, 110}, {255, 20, 70}, {255, 120, 0}, {255, 230, 100}},
-    {{0, 0, 120}, {0, 90, 255}, {140, 0, 180}, {255, 20, 30}, {255, 120, 0}},
-    {{70, 0, 25}, {180, 15, 15}, {255, 85, 15}, {255, 190, 60}, {255, 245, 180}},
-    {{0, 20, 100}, {0, 120, 210}, {30, 210, 230}, {150, 235, 255}, {245, 255, 255}},
-    {{25, 0, 70}, {100, 0, 150}, {230, 0, 90}, {255, 90, 10}, {255, 245, 20}},
-    {{40, 0, 55}, {150, 0, 100}, {255, 20, 160}, {255, 130, 210}, {255, 230, 245}},
-    {{0, 20, 55}, {0, 220, 220}, {25, 30, 150}, {180, 0, 220}, {255, 30, 150}},
-    {{80, 0, 0}, {255, 0, 0}, {255, 90, 90}, {255, 255, 255}, {255, 0, 0}},
-};
 
 static void lock_core(void) {
     xSemaphoreTake(core_mutex, portMAX_DELAY);
@@ -72,49 +53,6 @@ static void lock_core(void) {
 
 static void unlock_core(void) {
     xSemaphoreGive(core_mutex);
-}
-
-static control_rgb_t mix(control_rgb_t a, control_rgb_t b, uint8_t amount) {
-    control_rgb_t out = {
-        .r = (uint8_t)(((uint16_t)a.r * (255 - amount) + (uint16_t)b.r * amount) / 255),
-        .g = (uint8_t)(((uint16_t)a.g * (255 - amount) + (uint16_t)b.g * amount) / 255),
-        .b = (uint8_t)(((uint16_t)a.b * (255 - amount) + (uint16_t)b.b * amount) / 255),
-    };
-    return out;
-}
-
-static control_rgb_t palette_color(uint8_t palette, uint8_t index) {
-    if (palette == 0) {
-        const uint8_t region = index / 43;
-        const uint8_t offset = (index - region * 43) * 6;
-        switch (region) {
-            case 0: return (control_rgb_t){255, offset, 0};
-            case 1: return (control_rgb_t){(uint8_t)(255 - offset), 255, 0};
-            case 2: return (control_rgb_t){0, 255, offset};
-            case 3: return (control_rgb_t){0, (uint8_t)(255 - offset), 255};
-            case 4: return (control_rgb_t){offset, 0, 255};
-            default: return (control_rgb_t){255, 0, (uint8_t)(255 - offset)};
-        }
-    }
-    if (palette == 1) {
-        const uint8_t band = index & 0x30;
-        return palette_color(0, band == 0 ? 0 : (uint8_t)(band + 15));
-    }
-    const uint16_t scaled = (uint16_t)index * 4;
-    const uint8_t stop = scaled >> 8;
-    const uint8_t amount = scaled & 0xff;
-    return mix(palette_stops[palette % PALETTE_COUNT][stop],
-               palette_stops[palette % PALETTE_COUNT][stop + 1], amount);
-}
-
-static uint8_t noise_index(uint8_t x, uint8_t y, uint8_t t) {
-    const float a = sinf((x + t) * 0.045f);
-    const float b = sinf((y - t * 2) * 0.055f);
-    const float c = sinf((x + y + t * 3) * 0.021f);
-    float value = (a + b + c + 3.0f) * (255.0f / 6.0f);
-    if (value < 0) value = 0;
-    if (value > 255) value = 255;
-    return (uint8_t)value;
 }
 
 static void save_locked(void) {
@@ -182,6 +120,7 @@ esp_err_t control_core_init(nvs_handle_t storage) {
     core_mutex = xSemaphoreCreateMutex();
     if (core_mutex == NULL) return ESP_ERR_NO_MEM;
     nvs_storage = storage;
+    effect_engine_reset();
     lock_core();
     load_locked();
     unlock_core();
@@ -232,7 +171,7 @@ bool control_core_copy_frame(control_rgb_t *destination, size_t capacity,
     return true;
 }
 
-bool control_core_render_frame(void) {
+bool control_core_update_frame(void) {
     lock_core();
     const uint64_t now = esp_timer_get_time();
     if (force_active && now >= force_until_us) {
@@ -254,28 +193,9 @@ bool control_core_render_frame(void) {
     }
 
     const uint8_t active = force_active ? forced_effect : current_effect;
-    const uint8_t palette = active % PALETTE_COUNT;
     const uint8_t scale = effect_config[active].scale;
     const uint8_t speed = effect_config[active].speed;
-    if (previous_effect != active) {
-        previous_effect = active;
-        fade_frames = 25;
-    }
-
-    for (uint16_t i = 0; i < settings.led_count; ++i) {
-        uint8_t index;
-        if (active < PALETTE_COUNT) {
-            index = (uint8_t)(phase + ((uint16_t)xy[i][0] * scale / 100) +
-                              ((uint16_t)xy[i][1] * scale / 180));
-        } else {
-            index = noise_index((uint8_t)(xy[i][0] * scale / 10),
-                                (uint8_t)(xy[i][1] * scale / 10), phase);
-        }
-        const control_rgb_t next = palette_color(palette, index);
-        leds[i] = fade_frames ? mix(leds[i], next, 40) : next;
-    }
-    if (fade_frames) --fade_frames;
-    phase = (uint8_t)(phase + ((int)speed - 128) / 10);
+    effect_engine_render(active, scale, speed, xy, leds, settings.led_count);
     unlock_core();
     return true;
 }

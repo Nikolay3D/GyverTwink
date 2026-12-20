@@ -4,17 +4,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "effect_engine.h"
 #include "esp_err.h"
 #include "nvs.h"
 
 #define CONTROL_LED_LIMIT 500
 #define CONTROL_EFFECT_COUNT 22
 
-typedef struct {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-} control_rgb_t;
+typedef effect_pixel_t control_rgb_t;
 
 typedef struct {
     uint16_t led_count;
@@ -47,7 +44,7 @@ void control_core_start_runtime(void);
 control_state_t control_core_get_state(void);
 bool control_core_copy_frame(control_rgb_t *destination, size_t capacity,
                              uint16_t *led_count, uint8_t *brightness);
-bool control_core_render_frame(void);
+bool control_core_update_frame(void);
 
 void control_core_set_led_count(uint16_t count);
 void control_core_set_power(bool enabled);
