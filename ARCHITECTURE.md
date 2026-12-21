@@ -1,4 +1,4 @@
-# Целевая архитектура ESP32
+# Архитектура ESP32
 
 Прошивка ESP32 пишется на C/C++ с нативным ESP-IDF. Arduino framework, Arduino
 core и сборка через Arduino IDE/CLI не являются целевым вариантом. ESP-IDF-проект
@@ -11,6 +11,57 @@ Android-приложением и использует API прошивки.
 Один движок управляет светодиодами и настройками. Веб-интерфейс, Android и
 Home Assistant работают как независимые клиенты: они не реализуют эффекты сами,
 а отправляют команды ядру и читают его состояние.
+
+## Текущая реализация
+
+```mermaid
+flowchart LR
+  android[Android приложение]
+  button[Кнопка<br/>GPIO21]
+  strip[WS2812 лента]
+  nvs[(NVS)]
+  slots[(OTA-разделы)]
+
+  subgraph esp[ESP32 · ESP-IDF]
+    main["main.c<br/>app_main · animation_task · button_task"]
+    udp["udp_adapter<br/>UDP поиск и команды"]
+    http["HTTP server<br/>порт 80"]
+    wifi["wifi_service<br/>AP/STA · /wifi"]
+    ota["ota_service<br/>/ota · /health"]
+    core["control_core<br/>состояние · команды · RGB-буфер"]
+    effects["effect_engine<br/>текущие 2D-эффекты"]
+    store["settings_store<br/>загрузка и сохранение"]
+    driver["led_driver<br/>RMT · GPIO19"]
+  end
+
+  android <-->|UDP поиск и управление| udp
+  android -->|HTTP POST /wifi| http
+  android -->|HTTP POST /ota · GET /health| http
+  http -->|маршрут /wifi| wifi
+  http -->|маршруты OTA и проверки| ota
+  wifi <-->|SSID и пароль сети| nvs
+  ota -->|прошивка и выбор загрузки| slots
+
+  main -. запускает и регистрирует маршруты .-> http
+  main -. запускает и связывает .-> wifi
+  main -. запускает .-> udp
+  main <-->|загрузка, состояние и кадры| core
+  main <-->|снимок конфигурации| store
+  store <-->|настройки, эффекты и карта| nvs
+  udp <-->|команды и состояние| core
+  core -->|параметры и координаты| effects
+  effects -->|рассчитанный RGB-кадр| core
+  main -->|передаёт кадр| driver
+  driver --> strip
+  button --> main
+```
+
+Сейчас Android управляет эффектами по переходному UDP-протоколу. HTTP обслуживает
+только настройку Wi-Fi и OTA; общего HTTP API, веб-интерфейса, MQTT/Home Assistant
+и линейных эффектов пока нет. Удалённая плата может проверяться приложением через
+`/health` после перезапуска.
+
+## Целевая архитектура (план)
 
 ```mermaid
 flowchart LR
@@ -37,6 +88,7 @@ flowchart LR
 
     core[Control core<br/>состояние · команды · настройки]
     effects[Effect engine<br/>2D и линейные эффекты · кадры]
+    settingsStore[Settings store]
     nvs[(NVS<br/>настройки и карта ленты)]
     rmt[LED driver<br/>RMT]
     strip[Адресная лента]
@@ -46,7 +98,7 @@ flowchart LR
     api <--> core
     mqttAdapter <--> core
     udp <--> core
-    core <--> nvs
+    core <--> settingsStore <--> nvs
     core --> effects --> rmt --> strip
     button --> core
     api --> ota --> otaSlots
