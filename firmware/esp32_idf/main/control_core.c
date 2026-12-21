@@ -82,6 +82,7 @@ esp_err_t control_core_init(const device_config_t *config) {
     settings.period_minutes = config->period_minutes ? config->period_minutes : 1;
     settings.timer_enabled = config->timer_enabled;
     settings.timer_minutes = config->timer_minutes ? config->timer_minutes : 60;
+    current_effect = config->current_effect % EFFECT_COUNT;
     memcpy(effect_config, config->effects, sizeof(effect_config));
     memcpy(xy, config->xy, sizeof(xy));
     unlock_core();
@@ -99,6 +100,7 @@ void control_core_export_config(device_config_t *config) {
     config->period_minutes = settings.period_minutes;
     config->timer_enabled = settings.timer_enabled;
     config->timer_minutes = settings.timer_minutes;
+    config->current_effect = current_effect;
     memcpy(config->effects, effect_config, sizeof(effect_config));
     memcpy(config->xy, xy, sizeof(xy));
     unlock_core();
@@ -114,8 +116,8 @@ bool control_core_take_persistence_dirty(void) {
 
 void control_core_start_runtime(void) {
     lock_core();
-    current_effect = 0;
-    choose_next_effect_locked();
+    if (settings.auto_change)
+        next_effect_us = esp_timer_get_time() + (uint64_t)settings.period_minutes * 60 * 1000000;
     if (settings.timer_enabled) {
         timer_until_us = esp_timer_get_time() + (uint64_t)settings.timer_minutes * 60000000;
     }
@@ -362,4 +364,38 @@ void control_core_finish_calibration(void) {
     (void)map_h;
     memset(leds, 0, sizeof(leds));
     unlock_core();
+}
+
+bool control_core_select_effect(uint8_t effect) {
+    if (effect >= EFFECT_COUNT) return false;
+    lock_core();
+    force_active = false;
+    current_effect = effect;
+    if (settings.auto_change)
+        next_effect_us = esp_timer_get_time() + (uint64_t)settings.period_minutes * 60 * 1000000;
+    unlock_core();
+    return true;
+}
+
+bool control_core_get_effect_config(uint8_t effect, control_effect_config_t *config) {
+    if (effect >= EFFECT_COUNT || config == NULL) return false;
+    lock_core();
+    *config = effect_config[effect];
+    unlock_core();
+    return true;
+}
+
+bool control_core_set_effect_field(uint8_t effect, control_effect_field_t field, uint8_t value) {
+    if (effect >= EFFECT_COUNT) return false;
+    lock_core();
+    switch (field) {
+        case CONTROL_EFFECT_FAVORITE: effect_config[effect].favorite = value != 0; break;
+        case CONTROL_EFFECT_SCALE: effect_config[effect].scale = value; break;
+        case CONTROL_EFFECT_SPEED: effect_config[effect].speed = value; break;
+        default:
+            unlock_core();
+            return false;
+    }
+    unlock_core();
+    return true;
 }

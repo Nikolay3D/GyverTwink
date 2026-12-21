@@ -35,8 +35,9 @@ esp_err_t settings_store_load(device_config_t *config) {
     uint8_t *settings[] = {
         &config->power, &config->brightness, &config->auto_change, &config->random_change,
         &config->period_minutes, &config->timer_enabled, &config->timer_minutes,
+        &config->current_effect,
     };
-    const char *keys[] = {"power", "brightness", "auto", "random", "period", "timer_on", "timer_min"};
+    const char *keys[] = {"power", "brightness", "auto", "random", "period", "timer_on", "timer_min", "effect_id"};
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); ++i)
         (void)nvs_get_u8(nvs_storage, keys[i], settings[i]);
 
@@ -66,8 +67,9 @@ esp_err_t settings_store_save(const device_config_t *config) {
     const uint8_t values[] = {
         config->power, config->brightness, config->auto_change, config->random_change,
         config->period_minutes, config->timer_enabled, config->timer_minutes,
+        config->current_effect,
     };
-    const char *keys[] = {"power", "brightness", "auto", "random", "period", "timer_on", "timer_min"};
+    const char *keys[] = {"power", "brightness", "auto", "random", "period", "timer_on", "timer_min", "effect_id"};
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
         err = nvs_set_u8(nvs_storage, keys[i], values[i]);
         if (err != ESP_OK) return err;

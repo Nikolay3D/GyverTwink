@@ -1,15 +1,14 @@
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 
+#include "auth_service.h"
+#include "control_api.h"
 #include "control_core.h"
 #include "led_driver.h"
 #include "ota_service.h"
 #include "settings_store.h"
-#include "udp_adapter.h"
 #include "wifi_service.h"
+#include "web_ui.h"
 #include "driver/gpio.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -71,7 +70,8 @@ static void nvs_load(void) {
     ESP_ERROR_CHECK(settings_store_init(nvs_storage));
     ESP_ERROR_CHECK(settings_store_load(&persistent_config));
     ESP_ERROR_CHECK(control_core_init(&persistent_config));
-    ESP_ERROR_CHECK(wifi_service_init(nvs_storage));
+    ESP_ERROR_CHECK(auth_service_init(nvs_storage));
+    ESP_ERROR_CHECK(wifi_service_init(nvs_storage, auth_service_token()));
 }
 
 static void http_server_start(void) {
@@ -80,9 +80,10 @@ static void http_server_start(void) {
     config.stack_size = 8192;
     ESP_ERROR_CHECK(httpd_start(&http_server, &config));
 
-    ESP_ERROR_CHECK(wifi_service_register_setup_handler(http_server));
+    ESP_ERROR_CHECK(web_ui_register(http_server));
+    ESP_ERROR_CHECK(control_api_register(http_server, save_control_settings, led_present));
     ESP_ERROR_CHECK(ota_service_register(http_server));
-    ESP_LOGI(TAG, "HTTP Wi-Fi setup endpoint ready at http://192.168.4.1/wifi");
+    ESP_LOGI(TAG, "HTTP control API and web UI ready on port 80");
 }
 
 static void animation_task(void *arg) {
@@ -183,7 +184,6 @@ void app_main(void) {
     wifi_service_start();
     http_server_start();
     control_core_start_runtime();
-    udp_adapter_start(led_present, save_control_settings);
     ESP_ERROR_CHECK(xTaskCreate(animation_task, "gyvertwink_led", 4096, NULL, 4, NULL) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);

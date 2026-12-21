@@ -61,3 +61,7 @@ void control_core_set_startup_test_frame(void);
 void control_core_begin_calibration(void);
 bool control_core_calibration_show_led(uint16_t index, uint8_t x, uint8_t y);
 void control_core_finish_calibration(void);
+
+bool control_core_select_effect(uint8_t effect);
+bool control_core_get_effect_config(uint8_t effect, control_effect_config_t *config);
+bool control_core_set_effect_field(uint8_t effect, control_effect_field_t field, uint8_t value);

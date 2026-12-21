@@ -1,47 +1,63 @@
-# GyverTwink for native ESP-IDF
+# GyverTwink для ESP-IDF
 
-This target is a native ESP-IDF application for the classic ESP32. It does not
-use the Arduino framework. It drives a WS2812/WS2812-compatible string through
-RMT GPIO19 and exposes the GyverTwink UDP protocol on port 8888.
+Это нативная прошивка ESP-IDF для классической ESP32. Arduino framework не
+используется. Адресная гирлянда управляется через RMT на GPIO19; физическая кнопка
+подключается между GPIO21 и GND. Одиночное нажатие переключает питание, двойное
+выбирает следующий эффект, удержание меняет яркость.
 
-On first boot, connect to Wi-Fi `GyverTwink` with password `12345678`. The
-device runs an access point at `192.168.4.1`; launch the existing GyverTwink
-app while the phone/computer is connected to that network.
+## Первый запуск и настройка Wi-Fi
 
-To configure the home network, select the controller in the app, open settings,
-and choose **Set up home Wi-Fi**. Enter the network name and password. The ESP32
-stores them in NVS and starts its Wi-Fi station while keeping the setup access
-point available. Connect the phone back to the home Wi-Fi and search again; the
-app identifies the controller by its MAC-based ID and uses the discovered IP.
+Сначала прошей собранный образ через USB. При первом запуске плата поднимет WPA2
+точку `GyverTwink-XXXXXX` и напечатает в serial-логе её уникальный пароль. Этот же
+пароль является токеном веб-страницы, HTTP API и OTA. Сохрани его: прошивка выводит
+токен только при первом создании.
 
-Build and flash from this directory after sourcing ESP-IDF's `export.sh`:
+Подключись к этой точке и открой `http://192.168.4.1`. Введи домашний SSID и пароль.
+После подключения к роутеру точка настройки выключится. Найти устройство можно по
+`http://gyvertwink-xxxxxx.local`; текущий IP также виден в странице состояния.
+Если домашняя сеть недоступна после нескольких попыток, точка настройки включится
+снова.
+
+На странице можно управлять эффектом и параметрами, настроить Wi-Fi и загрузить
+подписанную OTA-прошивку. Установленное ранее Android-приложение пока несовместимо:
+оно использует удалённый UDP-протокол. Перенос приложения на HTTP API запланирован.
+
+## Подпись и сборка
+
+Настройка включает программную ECDSA-проверку подписанных приложений при OTA и
+запуске. eFuse не программируются. Перед первой сборкой один раз создай приватный
+ключ. Не запускай генерацию повторно для уже установленной на плате версии.
+Первая установка этой конфигурации выполняется только по USB: таблица разделов и
+загрузчик изменены для проверки подписи. Старые параметры Wi-Fi при переходе со
+старой разметки могут сброситься; после прошивки настрой домашнюю сеть заново.
 
 ```sh
+cd firmware/esp32_idf
 idf.py set-target esp32
+idf.py secure-generate-signing-key --version 1 secure_boot_signing_key.pem
 idf.py build
-idf.py -p /dev/ttyUSB0 -b 115200 flash
 ```
 
-The LED count defaults to 50 and can be changed through the app (maximum 500).
-An optional momentary button connects between GPIO21 and GND. The firmware
-enables the internal pull-up, so no external resistor is needed. A single click
-toggles power, a double click selects the next effect, and holding the button
-changes brightness; each hold reverses the brightness direction.
+Ключ лежит в `secure_boot_signing_key.pem`, исключён из Git и должен быть надёжно
+скопирован в резервное хранилище. Без него ESP32 не примет новые OTA-образы. Готовый
+файл для первой прошивки и последующих OTA: `build/gyvertwink_native.bin`.
 
-Firmware updates use two OTA app partitions. Flash the first OTA-enabled build
-over USB once. Later, connect the phone to `GyverTwink`, discover the controller
-in the app, select **Update firmware**, and choose `build/gyvertwink_native.bin`.
-The app sends the image to the ESP32 over HTTP on the local Wi-Fi network.
-After the upload response, the app polls `/health` and reports when the ESP32's
-HTTP service is back after reboot.
+Первая запись выполняется по USB:
 
-The home Wi-Fi screen and current firmware changes are in source. The APK linked
-from the repository root predates the latest home Wi-Fi screen; rebuild the app
-from `processing/GyverTwink` to use that screen.
+```sh
+idf.py -p /dev/ttyUSB0 flash monitor
+```
 
-Core state and effect rendering are separated from NVS persistence, Wi-Fi setup,
-UDP transport, and the RMT LED driver. NVS keys and the saved effect/map blob
-layout remain unchanged in this refactor.
+Текущая конфигурация рассчитана на target `esp32`; перед прошивкой другой платы
+необходимо проверить её точный тип и выбрать соответствующий target.
 
-Connect ESP32 GND to the LED supply GND. A 3.3 V to 5 V logic-level shifter
-such as 74AHCT125 is recommended for the data line.
+## Что защищено
+
+- Уникальная WPA2-точка настройки и случайный 192-битный токен для каждого устройства.
+- Bearer-проверка токена на HTTP API и OTA.
+- ECDSA-проверка подписи OTA-образов и запускаемой прошивки.
+- Две OTA-партиции и rollback для неудачной загрузки.
+
+Локальный HTTP не использует TLS. Пароль домашней сети передаётся по защищённой
+Wi-Fi-сети, но на общей LAN токен может быть перехвачен. Подпись всё равно не даст
+загрузить изменённый образ без приватного ключа.

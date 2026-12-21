@@ -20,6 +20,7 @@ typedef struct {
     uint8_t period_minutes;
     uint8_t timer_enabled;
     uint8_t timer_minutes;
+    uint8_t current_effect;
     control_effect_config_t effects[CONTROL_EFFECT_COUNT];
     uint8_t xy[CONTROL_LED_LIMIT][2];
 } device_config_t;

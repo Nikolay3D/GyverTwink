@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GyverTwink</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101318; color: #eef1f7; }
+    body { max-width: 720px; margin: auto; padding: 20px; }
+    h1 { margin-bottom: 4px; } h2 { font-size: 1.15rem; margin-top: 0; }
+    p { color: #b6bdca; } section { background: #1b2029; border: 1px solid #303744; border-radius: 12px; padding: 16px; margin: 14px 0; }
+    label { display: block; margin: 12px 0 6px; }
+    input, button { box-sizing: border-box; font: inherit; border-radius: 8px; padding: 10px; }
+    input { width: 100%; background: #101318; color: #eef1f7; border: 1px solid #465061; }
+    input[type=range] { padding: 0; }
+    button { border: 0; background: #76a7ff; color: #08101f; font-weight: 650; margin: 6px 6px 0 0; }
+    button.secondary { background: #353d4c; color: #eef1f7; }
+    .row { display: flex; gap: 10px; align-items: end; } .row > * { flex: 1; }
+    .status { min-height: 1.5em; color: #a9d8b2; overflow-wrap: anywhere; }
+    .small { font-size: .9rem; color: #aab2c0; }
+  </style>
+</head>
+<body>
+  <h1>GyverTwink</h1>
+  <p id="device" class="status">Подключение…</p>
+
+  <section>
+    <h2>Доступ</h2>
+    <label for="token">Пароль устройства</label>
+    <input id="token" type="password" autocomplete="current-password" placeholder="Токен из первого serial-лога">
+    <button id="saveToken">Подключить</button>
+    <button id="forgetToken" class="secondary">Забыть на этом устройстве</button>
+  </section>
+
+  <section>
+    <h2>Гирлянда</h2>
+    <div class="row">
+      <button id="power">Включить / выключить</button>
+      <button id="next" class="secondary">Следующий эффект</button>
+    </div>
+    <label for="effect">Номер эффекта: <span id="effectValue">0</span></label>
+    <input id="effect" type="number" min="0" max="21" value="0">
+    <button id="selectEffect">Выбрать эффект</button>
+    <label for="brightness">Яркость: <span id="brightnessValue">100</span></label>
+    <input id="brightness" type="range" min="0" max="255" value="100">
+    <label for="speed">Скорость: <span id="speedValue">150</span></label>
+    <input id="speed" type="range" min="0" max="255" value="150">
+    <label for="scale">Масштаб: <span id="scaleValue">50</span></label>
+    <input id="scale" type="range" min="0" max="255" value="50">
+    <label for="ledCount">Число светодиодов</label>
+    <input id="ledCount" type="number" min="1" max="500" value="50">
+    <button id="saveCount" class="secondary">Сохранить число</button>
+    <p id="controlStatus" class="status"></p>
+  </section>
+
+  <section>
+    <h2>Домашний Wi‑Fi</h2>
+    <label for="ssid">Имя сети</label>
+    <input id="ssid" autocomplete="off">
+    <label for="wifiPassword">Пароль сети</label>
+    <input id="wifiPassword" type="password" autocomplete="new-password">
+    <button id="saveWifi">Сохранить и подключить</button>
+    <p class="small">Когда подключение к роутеру подтвердится, точка настройки выключится.</p>
+  </section>
+
+  <section>
+    <h2>Обновление прошивки</h2>
+    <label for="firmware">ESP-IDF файл .bin</label>
+    <input id="firmware" type="file" accept=".bin,application/octet-stream">
+    <button id="uploadFirmware">Загрузить прошивку</button>
+    <p id="otaStatus" class="status"></p>
+  </section>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let token = sessionStorage.getItem('gyvertwink-token') || '';
+    $('token').value = token;
+    const api = async (path, body) => {
+      const options = { method: body === undefined ? 'GET' : 'POST', headers: { 'Authorization': 'Bearer ' + token } };
+      if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error((await response.text()) || ('HTTP ' + response.status));
+      return response.status === 204 ? {} : response.json();
+    };
+    const command = async (name, value) => api('/api/v1/command', {command: name, value});
+    const showError = (element, error) => { element.textContent = error.message || String(error); };
+    $('saveToken').onclick = async () => {
+      token = $('token').value.trim();
+      sessionStorage.setItem('gyvertwink-token', token);
+      try { await refresh(); }
+      catch (e) { showError($('device'), e); }
+    };
+    $('forgetToken').onclick = () => { token = ''; sessionStorage.removeItem('gyvertwink-token'); $('token').value = ''; $('device').textContent = 'Токен удалён из этой вкладки.'; };
+    $('power').onclick = () => command('power', $('power').dataset.on !== 'true').then(refresh).catch(e => showError($('controlStatus'), e));
+    $('next').onclick = () => command('next_effect', true).then(refresh).catch(e => showError($('controlStatus'), e));
+    $('selectEffect').onclick = () => command('effect', Number($('effect').value)).then(refresh).catch(e => showError($('controlStatus'), e));
+    $('brightness').onchange = () => command('brightness', Number($('brightness').value)).catch(e => showError($('controlStatus'), e));
+    $('speed').onchange = () => command('effect_speed', Number($('speed').value)).catch(e => showError($('controlStatus'), e));
+    $('scale').onchange = () => command('effect_scale', Number($('scale').value)).catch(e => showError($('controlStatus'), e));
+    $('saveCount').onclick = () => command('led_count', Number($('ledCount').value)).then(refresh).catch(e => showError($('controlStatus'), e));
+    $('saveWifi').onclick = async () => {
+      try { await api('/api/v1/wifi', {ssid: $('ssid').value, password: $('wifiPassword').value}); $('controlStatus').textContent = 'Подключение к домашней сети…'; }
+      catch (e) { showError($('controlStatus'), e); }
+    };
+    $('uploadFirmware').onclick = async () => {
+      const file = $('firmware').files[0];
+      if (!file) { $('otaStatus').textContent = 'Сначала выбери .bin файл.'; return; }
+      $('otaStatus').textContent = 'Загрузка ' + file.name + '…';
+      try {
+        const response = await fetch('/ota', {method: 'POST', headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream'}, body: file});
+        if (!response.ok) throw new Error(await response.text());
+        $('otaStatus').textContent = 'Образ принят. Жду перезапуск…';
+        setTimeout(async () => { try { $('otaStatus').textContent = await (await fetch('/health')).text(); } catch (_) { $('otaStatus').textContent = 'Плата перезапускается; обнови страницу через несколько секунд.'; } }, 3500);
+      } catch (e) { showError($('otaStatus'), e); }
+    };
+    const refresh = async () => {
+      if (!token) { $('device').textContent = 'Введи токен, показанный в serial-логе при первом запуске.'; return; }
+      try {
+        const s = await api('/api/v1/status');
+        $('device').textContent = s.device_id + ' · ' + (s.wifi_connected ? 'домашняя сеть' : (s.setup_mode ? 'режим настройки Wi‑Fi' : 'подключение к сети')) + (s.ip ? ' · ' + s.ip : '');
+        $('power').dataset.on = s.power ? 'true' : 'false';
+        $('power').textContent = s.power ? 'Выключить' : 'Включить';
+        $('effect').value = s.effect; $('effectValue').textContent = s.effect;
+        $('brightness').value = s.brightness; $('brightnessValue').textContent = s.brightness;
+        $('speed').value = s.effect_speed; $('speedValue').textContent = s.effect_speed;
+        $('scale').value = s.effect_scale; $('scaleValue').textContent = s.effect_scale;
+        $('ledCount').value = s.led_count;
+        $('controlStatus').textContent = s.setup_mode ? 'Точка настройки: ' + s.setup_ssid : 'Устройство доступно в локальной сети.';
+      } catch (e) { showError($('device'), e); }
+    };
+    $('brightness').oninput = () => $('brightnessValue').textContent = $('brightness').value;
+    $('speed').oninput = () => $('speedValue').textContent = $('speed').value;
+    $('scale').oninput = () => $('scaleValue').textContent = $('scale').value;
+    $('effect').oninput = () => $('effectValue').textContent = $('effect').value;
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

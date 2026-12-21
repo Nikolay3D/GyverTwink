@@ -1,4 +1,7 @@
 build/
+managed_components/
+log/
 sdkconfig
 sdkconfig.old
 dependencies.lock
+secure_boot_signing_key.pem
