@@ -32,10 +32,16 @@ Firmware updates use two OTA app partitions. Flash the first OTA-enabled build
 over USB once. Later, connect the phone to `GyverTwink`, discover the controller
 in the app, select **Update firmware**, and choose `build/gyvertwink_native.bin`.
 The app sends the image to the ESP32 over HTTP on the local Wi-Fi network.
+After the upload response, the app polls `/health` and reports when the ESP32's
+HTTP service is back after reboot.
 
 The home Wi-Fi screen and current firmware changes are in source. The APK linked
 from the repository root predates the latest home Wi-Fi screen; rebuild the app
 from `processing/GyverTwink` to use that screen.
+
+Core state and effect rendering are separated from NVS persistence, Wi-Fi setup,
+UDP transport, and the RMT LED driver. NVS keys and the saved effect/map blob
+layout remain unchanged in this refactor.
 
 Connect ESP32 GND to the LED supply GND. A 3.3 V to 5 V logic-level shifter
 such as 74AHCT125 is recommended for the data line.

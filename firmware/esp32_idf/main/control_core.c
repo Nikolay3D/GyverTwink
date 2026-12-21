@@ -44,8 +44,8 @@ static uint64_t next_effect_us;
 static uint64_t timer_until_us;
 static uint8_t min_x, max_x = 255, min_y, max_y = 255;
 static uint8_t map_w = 255, map_h = 255;
-static nvs_handle_t nvs_storage;
 static SemaphoreHandle_t core_mutex;
+static bool persistence_dirty;
 
 static void lock_core(void) {
     xSemaphoreTake(core_mutex, portMAX_DELAY);
@@ -53,56 +53,6 @@ static void lock_core(void) {
 
 static void unlock_core(void) {
     xSemaphoreGive(core_mutex);
-}
-
-static void save_locked(void) {
-    nvs_set_u16(nvs_storage, "led_count", settings.led_count);
-    nvs_set_u8(nvs_storage, "power", settings.power);
-    nvs_set_u8(nvs_storage, "brightness", settings.brightness);
-    nvs_set_u8(nvs_storage, "auto", settings.auto_change);
-    nvs_set_u8(nvs_storage, "random", settings.random_change);
-    nvs_set_u8(nvs_storage, "period", settings.period_minutes);
-    nvs_set_u8(nvs_storage, "timer_on", settings.timer_enabled);
-    nvs_set_u8(nvs_storage, "timer_min", settings.timer_minutes);
-    nvs_set_blob(nvs_storage, "effects", effect_config, sizeof(effect_config));
-    nvs_set_blob(nvs_storage, "xy", xy, sizeof(xy));
-    ESP_ERROR_CHECK(nvs_commit(nvs_storage));
-}
-
-static void load_locked(void) {
-    uint16_t count = LED_DEFAULT_COUNT;
-    uint8_t byte_value;
-    if (nvs_get_u16(nvs_storage, "led_count", &count) == ESP_OK &&
-        count > 0 && count <= CONTROL_LED_LIMIT) {
-        settings.led_count = count;
-    }
-#define LOAD_U8(key, field) do { \
-        if (nvs_get_u8(nvs_storage, key, &byte_value) == ESP_OK) settings.field = byte_value; \
-    } while (0)
-    LOAD_U8("power", power);
-    LOAD_U8("brightness", brightness);
-    LOAD_U8("auto", auto_change);
-    LOAD_U8("random", random_change);
-    LOAD_U8("period", period_minutes);
-    LOAD_U8("timer_on", timer_enabled);
-    LOAD_U8("timer_min", timer_minutes);
-#undef LOAD_U8
-
-    size_t size = sizeof(effect_config);
-    if (nvs_get_blob(nvs_storage, "effects", effect_config, &size) != ESP_OK ||
-        size != sizeof(effect_config)) {
-        for (int i = 0; i < EFFECT_COUNT; ++i) {
-            effect_config[i] = (control_effect_config_t){.favorite = 1, .scale = 50, .speed = 150};
-        }
-    }
-
-    size = sizeof(xy);
-    if (nvs_get_blob(nvs_storage, "xy", xy, &size) != ESP_OK || size != sizeof(xy)) {
-        for (uint16_t i = 0; i < CONTROL_LED_LIMIT; ++i) {
-            xy[i][0] = (uint8_t)((uint32_t)i * 255 / (CONTROL_LED_LIMIT - 1));
-            xy[i][1] = 128;
-        }
-    }
 }
 
 static void choose_next_effect_locked(void) {
@@ -116,15 +66,50 @@ static void choose_next_effect_locked(void) {
     }
 }
 
-esp_err_t control_core_init(nvs_handle_t storage) {
+esp_err_t control_core_init(const device_config_t *config) {
+    if (config == NULL) return ESP_ERR_INVALID_ARG;
     core_mutex = xSemaphoreCreateMutex();
     if (core_mutex == NULL) return ESP_ERR_NO_MEM;
-    nvs_storage = storage;
     effect_engine_reset();
     lock_core();
-    load_locked();
+    settings.led_count = config->led_count > 0 && config->led_count <= CONTROL_LED_LIMIT
+                             ? config->led_count
+                             : LED_DEFAULT_COUNT;
+    settings.power = config->power;
+    settings.brightness = config->brightness;
+    settings.auto_change = config->auto_change;
+    settings.random_change = config->random_change;
+    settings.period_minutes = config->period_minutes ? config->period_minutes : 1;
+    settings.timer_enabled = config->timer_enabled;
+    settings.timer_minutes = config->timer_minutes ? config->timer_minutes : 60;
+    memcpy(effect_config, config->effects, sizeof(effect_config));
+    memcpy(xy, config->xy, sizeof(xy));
     unlock_core();
     return ESP_OK;
+}
+
+void control_core_export_config(device_config_t *config) {
+    if (config == NULL) return;
+    lock_core();
+    config->led_count = settings.led_count;
+    config->power = settings.power;
+    config->brightness = settings.brightness;
+    config->auto_change = settings.auto_change;
+    config->random_change = settings.random_change;
+    config->period_minutes = settings.period_minutes;
+    config->timer_enabled = settings.timer_enabled;
+    config->timer_minutes = settings.timer_minutes;
+    memcpy(config->effects, effect_config, sizeof(effect_config));
+    memcpy(config->xy, xy, sizeof(xy));
+    unlock_core();
+}
+
+bool control_core_take_persistence_dirty(void) {
+    lock_core();
+    const bool dirty = persistence_dirty;
+    persistence_dirty = false;
+    unlock_core();
+    return dirty;
 }
 
 void control_core_start_runtime(void) {
@@ -183,7 +168,7 @@ bool control_core_update_frame(void) {
         settings.timer_enabled = 0;
         settings.power = 0;
         memset(leds, 0, sizeof(leds));
-        save_locked();
+        persistence_dirty = true;
         unlock_core();
         return true;
     }
@@ -375,13 +360,6 @@ void control_core_finish_calibration(void) {
     map_h = max_y - min_y;
     (void)map_w;
     (void)map_h;
-    save_locked();
     memset(leds, 0, sizeof(leds));
-    unlock_core();
-}
-
-void control_core_save(void) {
-    lock_core();
-    save_locked();
     unlock_core();
 }
