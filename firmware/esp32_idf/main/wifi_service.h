@@ -6,7 +6,7 @@
 #include "esp_err.h"
 #include "nvs.h"
 
-esp_err_t wifi_service_init(nvs_handle_t storage, const char *device_password);
+esp_err_t wifi_service_init(nvs_handle_t storage);
 void wifi_service_start(void);
 esp_err_t wifi_service_configure(const char *ssid, const char *password);
 bool wifi_service_is_connected(void);

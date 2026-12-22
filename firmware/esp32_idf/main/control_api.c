@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "auth_service.h"
 #include "cJSON.h"
 #include "control_core.h"
 #include "esp_log.h"
@@ -56,7 +55,6 @@ static cJSON *read_json(httpd_req_t *request) {
 }
 
 static esp_err_t status_handler(httpd_req_t *request) {
-    if (!auth_service_require(request)) return ESP_FAIL;
     const control_state_t state = control_core_get_state();
     control_effect_config_t effect_config;
     (void)control_core_get_effect_config(state.current_effect, &effect_config);
@@ -96,7 +94,6 @@ static esp_err_t status_handler(httpd_req_t *request) {
 }
 
 static esp_err_t effects_handler(httpd_req_t *request) {
-    if (!auth_service_require(request)) return ESP_FAIL;
     cJSON *root = cJSON_CreateObject();
     cJSON *effects = cJSON_CreateArray();
     if (root == NULL || effects == NULL) {
@@ -146,7 +143,6 @@ static bool read_led_count(cJSON *json, uint16_t *value) {
 }
 
 static esp_err_t command_handler(httpd_req_t *request) {
-    if (!auth_service_require(request)) return ESP_FAIL;
     cJSON *root = read_json(request);
     if (root == NULL) return ESP_FAIL;
     const cJSON *name_item = cJSON_GetObjectItemCaseSensitive(root, "command");
@@ -218,7 +214,6 @@ static esp_err_t command_handler(httpd_req_t *request) {
 }
 
 static esp_err_t wifi_handler(httpd_req_t *request) {
-    if (!auth_service_require(request)) return ESP_FAIL;
     cJSON *root = read_json(request);
     if (root == NULL) return ESP_FAIL;
     const cJSON *ssid_item = cJSON_GetObjectItemCaseSensitive(root, "ssid");

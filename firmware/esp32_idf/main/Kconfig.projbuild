@@ -1,0 +1,10 @@
+menu "GyverTwink"
+
+config GYVERTWINK_SETUP_PASSWORD
+    string "Setup access point password"
+    default ""
+    help
+        WPA2 password for the GyverTwink setup access point. Use a unique value
+        with 8 to 63 characters. This password is compiled into the firmware.
+
+endmenu

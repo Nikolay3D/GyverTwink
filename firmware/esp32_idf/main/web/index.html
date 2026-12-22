@@ -25,14 +25,6 @@
   <p id="device" class="status">Подключение…</p>
 
   <section>
-    <h2>Доступ</h2>
-    <label for="token">Пароль устройства</label>
-    <input id="token" type="password" autocomplete="current-password" placeholder="Токен из первого serial-лога">
-    <button id="saveToken">Подключить</button>
-    <button id="forgetToken" class="secondary">Забыть на этом устройстве</button>
-  </section>
-
-  <section>
     <h2>Гирлянда</h2>
     <div class="row">
       <button id="power">Включить / выключить</button>
@@ -54,7 +46,8 @@
   </section>
 
   <section>
-    <h2>Домашний Wi‑Fi</h2>
+    <h2>Подключение к сети</h2>
+    <p class="small">Необязательно. Без подключения к другой сети гирляндой можно управлять через её точку доступа.</p>
     <label for="ssid">Имя сети</label>
     <input id="ssid" autocomplete="off">
     <label for="wifiPassword">Пароль сети</label>
@@ -73,10 +66,8 @@
 
   <script>
     const $ = id => document.getElementById(id);
-    let token = sessionStorage.getItem('gyvertwink-token') || '';
-    $('token').value = token;
     const api = async (path, body) => {
-      const options = { method: body === undefined ? 'GET' : 'POST', headers: { 'Authorization': 'Bearer ' + token } };
+      const options = { method: body === undefined ? 'GET' : 'POST', headers: {} };
       if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
       const response = await fetch(path, options);
       if (!response.ok) throw new Error((await response.text()) || ('HTTP ' + response.status));
@@ -84,13 +75,6 @@
     };
     const command = async (name, value) => api('/api/v1/command', {command: name, value});
     const showError = (element, error) => { element.textContent = error.message || String(error); };
-    $('saveToken').onclick = async () => {
-      token = $('token').value.trim();
-      sessionStorage.setItem('gyvertwink-token', token);
-      try { await refresh(); }
-      catch (e) { showError($('device'), e); }
-    };
-    $('forgetToken').onclick = () => { token = ''; sessionStorage.removeItem('gyvertwink-token'); $('token').value = ''; $('device').textContent = 'Токен удалён из этой вкладки.'; };
     $('power').onclick = () => command('power', $('power').dataset.on !== 'true').then(refresh).catch(e => showError($('controlStatus'), e));
     $('next').onclick = () => command('next_effect', true).then(refresh).catch(e => showError($('controlStatus'), e));
     $('selectEffect').onclick = () => command('effect', Number($('effect').value)).then(refresh).catch(e => showError($('controlStatus'), e));
@@ -99,7 +83,7 @@
     $('scale').onchange = () => command('effect_scale', Number($('scale').value)).catch(e => showError($('controlStatus'), e));
     $('saveCount').onclick = () => command('led_count', Number($('ledCount').value)).then(refresh).catch(e => showError($('controlStatus'), e));
     $('saveWifi').onclick = async () => {
-      try { await api('/api/v1/wifi', {ssid: $('ssid').value, password: $('wifiPassword').value}); $('controlStatus').textContent = 'Подключение к домашней сети…'; }
+      try { await api('/api/v1/wifi', {ssid: $('ssid').value, password: $('wifiPassword').value}); $('controlStatus').textContent = 'Подключение к сети…'; }
       catch (e) { showError($('controlStatus'), e); }
     };
     $('uploadFirmware').onclick = async () => {
@@ -107,17 +91,16 @@
       if (!file) { $('otaStatus').textContent = 'Сначала выбери .bin файл.'; return; }
       $('otaStatus').textContent = 'Загрузка ' + file.name + '…';
       try {
-        const response = await fetch('/ota', {method: 'POST', headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream'}, body: file});
+        const response = await fetch('/ota', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file});
         if (!response.ok) throw new Error(await response.text());
         $('otaStatus').textContent = 'Образ принят. Жду перезапуск…';
         setTimeout(async () => { try { $('otaStatus').textContent = await (await fetch('/health')).text(); } catch (_) { $('otaStatus').textContent = 'Плата перезапускается; обнови страницу через несколько секунд.'; } }, 3500);
       } catch (e) { showError($('otaStatus'), e); }
     };
     const refresh = async () => {
-      if (!token) { $('device').textContent = 'Введи токен, показанный в serial-логе при первом запуске.'; return; }
       try {
         const s = await api('/api/v1/status');
-        $('device').textContent = s.device_id + ' · ' + (s.wifi_connected ? 'домашняя сеть' : (s.setup_mode ? 'режим настройки Wi‑Fi' : 'подключение к сети')) + (s.ip ? ' · ' + s.ip : '');
+        $('device').textContent = s.device_id + ' · ' + (s.wifi_connected ? 'подключена к Wi‑Fi' : (s.setup_mode ? 'точка доступа' : 'подключение к сети')) + (s.ip ? ' · ' + s.ip : '');
         $('power').dataset.on = s.power ? 'true' : 'false';
         $('power').textContent = s.power ? 'Выключить' : 'Включить';
         $('effect').value = s.effect; $('effectValue').textContent = s.effect;

@@ -1,7 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "auth_service.h"
 #include "control_api.h"
 #include "control_core.h"
 #include "led_driver.h"
@@ -70,8 +69,7 @@ static void nvs_load(void) {
     ESP_ERROR_CHECK(settings_store_init(nvs_storage));
     ESP_ERROR_CHECK(settings_store_load(&persistent_config));
     ESP_ERROR_CHECK(control_core_init(&persistent_config));
-    ESP_ERROR_CHECK(auth_service_init(nvs_storage));
-    ESP_ERROR_CHECK(wifi_service_init(nvs_storage, auth_service_token()));
+    ESP_ERROR_CHECK(wifi_service_init(nvs_storage));
 }
 
 static void http_server_start(void) {

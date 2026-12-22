@@ -12,11 +12,19 @@
 #include "freertos/task.h"
 #include "lwip/ip4_addr.h"
 
+#ifndef CONFIG_GYVERTWINK_SETUP_PASSWORD
+#error "Set CONFIG_GYVERTWINK_SETUP_PASSWORD in menuconfig before building"
+#endif
+
 #define AP_SSID_PREFIX "GyverTwink-"
 #define HOME_SSID_MAX 32
 #define HOME_PASSWORD_MAX 63
 #define WIFI_FAILURES_BEFORE_SETUP_AP 4
 #define AP_SHUTDOWN_DELAY_MS 2500
+
+_Static_assert(sizeof(CONFIG_GYVERTWINK_SETUP_PASSWORD) - 1 >= 8 &&
+               sizeof(CONFIG_GYVERTWINK_SETUP_PASSWORD) - 1 <= 63,
+               "Setup AP password must have 8 to 63 characters");
 
 static const char *TAG = "GyverTwinkWiFi";
 static esp_netif_t *ap_netif;
@@ -24,7 +32,6 @@ static esp_netif_t *sta_netif;
 static nvs_handle_t nvs_storage;
 static char home_ssid[HOME_SSID_MAX + 1];
 static char home_password[HOME_PASSWORD_MAX + 1];
-static char setup_password[64];
 static char device_id[13];
 static char ap_ssid[32];
 static char hostname[32];
@@ -37,7 +44,8 @@ static volatile uint8_t connection_failures;
 static void configure_setup_ap(void) {
     wifi_config_t config = {0};
     strlcpy((char *)config.ap.ssid, ap_ssid, sizeof(config.ap.ssid));
-    strlcpy((char *)config.ap.password, setup_password, sizeof(config.ap.password));
+    strlcpy((char *)config.ap.password, CONFIG_GYVERTWINK_SETUP_PASSWORD,
+            sizeof(config.ap.password));
     config.ap.ssid_len = strlen(ap_ssid);
     config.ap.channel = 1;
     config.ap.max_connection = 2;
@@ -101,11 +109,8 @@ static void start_mdns(void) {
     ESP_LOGI(TAG, "mDNS ready at http://%s.local", hostname);
 }
 
-esp_err_t wifi_service_init(nvs_handle_t storage, const char *device_password) {
-    if (device_password == NULL || strlen(device_password) < 8 ||
-        strlen(device_password) >= sizeof(setup_password)) return ESP_ERR_INVALID_ARG;
+esp_err_t wifi_service_init(nvs_handle_t storage) {
     nvs_storage = storage;
-    strlcpy(setup_password, device_password, sizeof(setup_password));
 
     size_t value_size = sizeof(home_ssid);
     if (nvs_get_str(nvs_storage, "wifi_ssid", home_ssid, &value_size) != ESP_OK)

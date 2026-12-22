@@ -3,17 +3,32 @@
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #define LED_PIN GPIO_NUM_19
 #define LED_LIMIT 500
+#define RMT_TX_TIMEOUT_MS 100
+
+static const char *TAG = "GyverTwinkLED";
 
 static uint8_t tx_bytes[LED_LIMIT * 3];
 static rmt_channel_handle_t led_channel;
 static rmt_encoder_handle_t led_encoder;
 static SemaphoreHandle_t driver_mutex;
+
+static esp_err_t recover_tx_channel(void) {
+    esp_err_t err = rmt_disable(led_channel);
+    if (err != ESP_OK) return err;
+
+    // Disabling the channel stops an in-flight frame and puts its descriptor
+    // into the completed queue. Recycle it before enabling the channel again.
+    err = rmt_tx_wait_all_done(led_channel, RMT_TX_TIMEOUT_MS);
+    if (err != ESP_OK) return err;
+    return rmt_enable(led_channel);
+}
 
 void led_driver_init(void) {
     driver_mutex = xSemaphoreCreateMutex();
@@ -49,8 +64,21 @@ void led_driver_show(const effect_pixel_t *frame, uint16_t led_count, uint8_t br
         tx_bytes[i * 3 + 2] = (uint8_t)((uint16_t)frame[i].b * brightness / 255);
     }
     const rmt_transmit_config_t tx_config = {.loop_count = 0};
-    ESP_ERROR_CHECK(rmt_transmit(led_channel, led_encoder, tx_bytes, led_count * 3, &tx_config));
-    ESP_ERROR_CHECK(rmt_tx_wait_all_done(led_channel, 100));
-    vTaskDelay(pdMS_TO_TICKS(1)); // WS2812 reset/latch interval
+    esp_err_t err = rmt_transmit(led_channel, led_encoder, tx_bytes, led_count * 3, &tx_config);
+    if (err == ESP_OK) {
+        err = rmt_tx_wait_all_done(led_channel, RMT_TX_TIMEOUT_MS);
+        if (err == ESP_ERR_TIMEOUT) {
+            ESP_LOGW(TAG, "RMT frame timed out; resetting the LED channel");
+            err = recover_tx_channel();
+        }
+    }
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(1)); // WS2812 reset/latch interval
+    } else {
+        ESP_LOGE(TAG, "Could not transmit LED frame: %s", esp_err_to_name(err));
+        // Keep the payload buffer unchanged until any interrupted transmission
+        // has completed, so the RMT encoder never reads a reused frame buffer.
+        (void)rmt_tx_wait_all_done(led_channel, -1);
+    }
     xSemaphoreGive(driver_mutex);
 }
