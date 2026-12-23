@@ -1,6 +1,6 @@
 # Name,     Type, SubType, Offset,   Size,     Flags
-nvs,        data, nvs,     0xC000,   0x6000,
-otadata,    data, ota,     0x12000,  0x2000,
-phy_init,   data, phy,     0x14000,  0x1000,
+nvs,        data, nvs,     0xA000,   0x6000,
+otadata,    data, ota,     0x10000,  0x2000,
+phy_init,   data, phy,     0x12000,  0x1000,
 factory,    app,  factory, 0x30000,  0x140000,
 ota_0,      app,  ota_0,   0x170000, 0x280000,
