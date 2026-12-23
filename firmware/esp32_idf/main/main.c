@@ -11,6 +11,7 @@
 #include "driver/gpio.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -86,16 +87,19 @@ static void http_server_start(void) {
 
 static void animation_task(void *arg) {
     (void)arg;
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     TickType_t last_wake = xTaskGetTickCount();
     while (true) {
         if (control_core_update_frame()) led_present(false, 0);
         if (control_core_take_persistence_dirty()) save_control_settings();
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(30));
     }
 }
 
 static void button_task(void *arg) {
     (void)arg;
+    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     const TickType_t debounce_ticks = pdMS_TO_TICKS(30);
     const TickType_t hold_ticks = pdMS_TO_TICKS(500);
     const TickType_t repeat_ticks = pdMS_TO_TICKS(180);
@@ -168,6 +172,7 @@ static void button_task(void *arg) {
             next_brightness_at = now + repeat_ticks;
         }
 
+        ESP_ERROR_CHECK(esp_task_wdt_reset());
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
