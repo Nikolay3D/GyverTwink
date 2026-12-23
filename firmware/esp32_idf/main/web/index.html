@@ -58,9 +58,8 @@
 
   <section>
     <h2>Обновление прошивки</h2>
-    <label for="firmware">ESP-IDF файл .bin</label>
-    <input id="firmware" type="file" accept=".bin,application/octet-stream">
-    <button id="uploadFirmware">Загрузить прошивку</button>
+    <p class="small">Плата перезапустится в режим восстановления. Затем подключись к её точке доступа и загрузи подписанный файл .bin.</p>
+    <button id="enterRecovery">Перейти к обновлению</button>
     <p id="otaStatus" class="status"></p>
   </section>
 
@@ -86,15 +85,12 @@
       try { await api('/api/v1/wifi', {ssid: $('ssid').value, password: $('wifiPassword').value}); $('controlStatus').textContent = 'Подключение к сети…'; }
       catch (e) { showError($('controlStatus'), e); }
     };
-    $('uploadFirmware').onclick = async () => {
-      const file = $('firmware').files[0];
-      if (!file) { $('otaStatus').textContent = 'Сначала выбери .bin файл.'; return; }
-      $('otaStatus').textContent = 'Загрузка ' + file.name + '…';
+    $('enterRecovery').onclick = async () => {
+      $('otaStatus').textContent = 'Перезапускаю плату в режим восстановления…';
       try {
-        const response = await fetch('/ota', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file});
+        const response = await fetch('/api/v1/recovery', {method: 'POST'});
         if (!response.ok) throw new Error(await response.text());
-        $('otaStatus').textContent = 'Образ принят. Жду перезапуск…';
-        setTimeout(async () => { try { $('otaStatus').textContent = await (await fetch('/health')).text(); } catch (_) { $('otaStatus').textContent = 'Плата перезапускается; обнови страницу через несколько секунд.'; } }, 3500);
+        $('otaStatus').textContent = await response.text();
       } catch (e) { showError($('otaStatus'), e); }
     };
     const refresh = async () => {

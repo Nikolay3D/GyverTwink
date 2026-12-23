@@ -1,0 +1,10 @@
+menu "GyverTwink Recovery"
+
+config GYVERTWINK_SETUP_PASSWORD
+    string "Setup access point password"
+    default ""
+    help
+        WPA2 password for the GyverTwink recovery access point. Use the same
+        value as the main firmware, with 8 to 63 characters.
+
+endmenu
